@@ -29,6 +29,7 @@ argument-hint: <回のid>
 4. 回を組み立てる。`<plugin>/references/video-template/` を `<sm>/videos/<回のid>/` へ写し、詳しいコンテのとおりに `script.ts`（`meta`・場面の表・製品名と URL）と `index.tsx`（場面ごとの `<Sequence>`・絵・動き・`SFX` の表）を書く。
    - 土台の部品は `../../components/`、色は `../../theme` から読む。回だけの部品は回のフォルダに置く。
    - 製品全体で効かせたい部品の直しは `<sm>/videos/_shared/` に写して直す（`../theme` を `../../theme` に書き換える）。
+   - 音声台本がある回は、書き出し前に [VOICEVOX の初回セットアップと起動確認](../../references/voicevox.md#初回セットアップ) を行う。
 5. 書き出す。`bash <plugin>/scripts/render.sh <sm> <回のid>` を Bash の時間を最大にして叩く。型・形・音の鳴り始めの確かめと、コマ割りの一覧が出る。
 6. コマ割りの一覧を自分で見て直す（`checks.md`。3周まで）。直しながら見るときは `bash <plugin>/scripts/studio.sh <sm> <回のid>` をバックグラウンドで叩く。
 7. 人間に `<sm>/out/<回のid>.mp4` を見て・聞いてもらう。音は AI が聞いていないことを書く。

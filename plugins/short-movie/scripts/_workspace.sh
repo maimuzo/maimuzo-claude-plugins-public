@@ -22,18 +22,44 @@ sm_make_workspace() {
     mkdir -p "$WS/public/sfx"
     find "$sm/materials/sfx" -maxdepth 1 -name '*.wav' -exec cp {} "$WS/public/sfx/" \;
   fi
+  python3 -I "$SM_PLUGIN_DIR/scripts/voicevox.py" "$sm/storyboards/$id.voice.json" "$WS"
   # Root はその回1本だけを登録する。ほかの回が書きかけでも束ねる段で巻き込まないため
   cat > "$WS/src/Root.tsx" <<ROOT
 import React from "react";
-import { Composition } from "remotion";
+import { AbsoluteFill, Audio, Composition, Sequence, staticFile } from "remotion";
 import Video, { meta } from "./videos/$id";
+import voiceJson from "./voice.json";
+
+type Cue = { file: string; from: number; end: number; speaker: string };
+const cues: Cue[] = voiceJson;
+const length = Math.round(meta.durationInSeconds * 30);
+if (cues.some((cue) => cue.end > length)) {
+  throw new Error("VOICEVOX のセリフが動画の尺を超えています。音声台本を調整してください。");
+}
+const credits = [...new Set(cues.map((cue) => cue.speaker))];
+const WithVoice: React.FC = () => (
+  <AbsoluteFill>
+    <Video />
+    {cues.map((cue) => (
+      <Sequence key={cue.file} from={cue.from} layout="none">
+        <Audio src={staticFile(cue.file)} />
+      </Sequence>
+    ))}
+    <Sequence from={Math.max(0, length - 90)} layout="none">
+      <div style={{position: "absolute", bottom: 0, insetInline: 0, padding: 10,
+        textAlign: "center", color: "white", background: "rgba(0,0,0,.8)", fontSize: 24}}>
+        {credits.map((name) => <span key={name} style={{display: "inline-block", marginInline: 12}}>VOICEVOX:{name}</span>)}
+      </div>
+    </Sequence>
+  </AbsoluteFill>
+);
 
 // render.sh / studio.sh が作る。この回 1 本だけを登録する
 export const Root: React.FC = () => (
   <Composition
     id={meta.id}
-    component={Video}
-    durationInFrames={Math.round(meta.durationInSeconds * 30)}
+    component={cues.length ? WithVoice : Video}
+    durationInFrames={length}
     fps={30}
     width={1080}
     height={1080}

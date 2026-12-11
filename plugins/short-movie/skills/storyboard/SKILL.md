@@ -1,6 +1,6 @@
 ---
 name: storyboard
-description: This skill should be used when the user asks to "make the storyboard", "絵コンテを描く", "回ごとの詳しいコンテ", "代表シーンを描いて", or runs /short-movie:storyboard after the characters are approved. It writes a detailed storyboard per video (cuts, layout, timing, sound effects) and has Codex draw representative scenes to fix the image.
+description: This skill should be used when the user asks to "make the storyboard", "絵コンテを描く", "回ごとの詳しいコンテ", "代表シーンを描いて", or runs /short-movie:storyboard after the characters are approved. It writes a detailed storyboard per video (cuts, layout, timing, sound effects, and optional VOICEVOX dialogue) and has Codex draw representative scenes to fix the image.
 argument-hint: "[回のid ...]（省略すると concept.md の全部の回）"
 ---
 
@@ -24,6 +24,7 @@ argument-hint: "[回のid ...]（省略すると concept.md の全部の回）"
 2. 回ごとに `<sm>/storyboards/<回のid>.md` を書く。
    - カット（場面）ごとに: 秒、構図（誰がどこにいるか。1080×1080 の座標の目安）、動き（何秒に何が起きるか）、字幕（`concept.md` の文言のまま）、効果音（音の名前と鳴らす秒）、要る絵（キャラクターのポーズ・背景・小物）。
    - 要る絵は、既にある絵を使い回せるものと、新しく描くものに分ける。1本あたりのキャラクターの絵は8枚程度を目安にし、動きの大半は画面側で付ける。
+   - 音声入りを作る場合は、セリフごとに話者・開始秒もコンテに記載し、[VOICEVOX の手順](../../references/voicevox.md) に沿って `<sm>/storyboards/<回のid>.voice.json` を作る。音声なし指定では音声台本を使わない。修正時はコンテと音声台本を合わせる。
 3. 代表的な場面の絵（絵コンテ）を描かせる。本編の場面ごとに1枚、場面全体の不透明な絵として描く。
    - 依頼文を `<sm>/materials/prompts/<回のid>__storyboard.md` に書く。設定画を添付し、絵柄は設定画と同じ平らな塗りで簡素に。
    - `bash <plugin>/scripts/draw_codex.sh <sm> <sm>/materials/prompts/<回のid>__storyboard.md <回のid>/<秒> materials/storyboards/<回のid>/<秒>.png materials/ref/<役>.png` で1枚ずつ描かせる（依頼書の `## <番号>. <回のid>/<秒>` の節を渡す。Bash の時間は最大）。
