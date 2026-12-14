@@ -10,7 +10,7 @@
 6. 人間へ報告し、マージを頼む（マージは人間がする）
 
 「収まっている」とは、その周の CRITICAL と HIGH が0件で、issue に無いものを削っていないことです。
-周ごとの判断票（指摘ごとに直すか・直さないかと理由）は、issue か pull request のコメント1件に書き足していきます。
+周ごとの判断票（指摘ごとに直すか・直さないかと理由）は、issue か pull request のコメントへ書き足していきます。コメントの文字数の上限に近づいたときと、前の判断票が別のアカウントのものだったときは、件数の遷移表を写して新しい1件にします。
 
 ## 入れ方
 
@@ -83,7 +83,7 @@ claude.ai のアカウントへ足します（[Install a plugin の Cloud sessio
 | 計画 | `<!-- review-loop:agent -->` | `<!-- design-review-result -->` |
 | 実装 | `<!-- code-review-result -->` | `<!-- review-loop:agent -->` |
 
-CI で `code-review-result`（実装の判断票の1行目）と `design-review-result`（計画の判断票の2行目。1行目の AI の印の直後）を数えれば、レビューを通していない pull request をマージできないようにできます。AI の印は環境変数 `REVIEW_LOOP_AGENT_MARK` で変えられます。
+CI で `code-review-result`（実装の判断票の1行目）と `design-review-result`（計画の判断票の2行目。1行目の AI の印の直後）を数えれば、レビューを通していない pull request をマージできないようにできます。AI の印は実行環境のスキル（runtime-chat など）の「AI の印」の表が決めます。スキルの手順は、その値を環境変数 `REVIEW_LOOP_AGENT_MARK` に入れて `verdict.sh` を叩くので、印を変えるときは表だけを直します。
 
 ## 必要なもの
 

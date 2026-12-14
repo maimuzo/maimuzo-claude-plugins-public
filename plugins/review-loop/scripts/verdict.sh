@@ -20,11 +20,12 @@
 #   COUNTS=   今回の周の件数を1行で書いたファイル（| C | H | M | L |）
 #   NOTE=     削った内容を1行で書いたファイル。削らなかった周は省くか空のファイル
 #   ROUND=    今回の周の中身（<details> の中と同じもの）を書いたファイル
-#   OWN=no    find が出したとき（前の判断票が別のアカウントのもの）。書き換えずに、遷移表を写して新しく貼る
+#   OWN=      find が OWN=no を出したときだけ no（前の判断票が別のアカウントのもの）。書き換えずに、遷移表を写して新しく貼る
 #   RESET=1   TO=手元 で数え直すとき
 #
 # 環境変数:
-#   REVIEW_LOOP_AGENT_MARK  AI が書いたことを示す印。既定は `<!-- review-loop:agent -->`
+#   REVIEW_LOOP_AGENT_MARK  AI が書いたことを示す印。既定は `<!-- review-loop:agent -->`。
+#                           実行環境の決まりの「AI の印」と同じ値を、叩くたびに渡す（スキルの囲みが渡している）
 #   REVIEW_LOOP_STORE       手元の置き場のディレクトリ名。既定は `review-loop-verdicts`
 #
 # 判断票の先頭の2行の印:
@@ -62,12 +63,16 @@ argerr() { echo "引数を直して、もう一度叩いてください（$1）"
 
 case "$CMD" in find | post | publish) ;; *) argerr "1つ目は find / post / publish のどれかです" ;; esac
 case "$KIND" in 計画 | 実装) ;; *) argerr "KIND= は 計画 か 実装 です" ;; esac
-case "$REPO|$ISSUE|$PR|$ID|$NO" in *'<'* | *'>'*) argerr "置き換え語（<…>）が残っています" ;; esac
+case "$REPO|$ISSUE|$PR|$ID|$NO|$OWN" in *'<'* | *'>'*) argerr "置き換え語（<…>）が残っています" ;; esac
 case "$REPO" in */*) ;; *) argerr "REPO= は owner/repo の形です" ;; esac
 case "$TO" in '' | 手元) ;; *) argerr "TO= は 手元 だけです" ;; esac
-for v in "$ISSUE" "$PR"; do
-  case "$v" in '' ) ;; *[!0-9]*) argerr "ISSUE= と PR= は番号だけを書きます" ;; esac
+for v in "$ISSUE" "$PR" "$ID" "$NO"; do
+  case "$v" in '' ) ;; *[!0-9]*) argerr "ISSUE= / PR= / ID= / NO= は数字だけを書きます" ;; esac
 done
+case "$OWN" in '' | no) ;; *) argerr "OWN= は no か空です" ;; esac
+case "$AGENT_MARK" in '<!--'*'-->') ;; *) argerr "REVIEW_LOOP_AGENT_MARK は <!-- … --> の形の1つの印です（置き換え語が残っていないか確かめます）" ;; esac
+case "$AGENT_MARK" in *'<!--'*'<!--'* | *'
+'*) argerr "REVIEW_LOOP_AGENT_MARK は <!-- … --> の形の1つの印です" ;; esac
 if [ "$CMD" = publish ]; then
   [ -z "$TO" ] || argerr "publish に TO= は要りません"
   { [ -n "$PR" ] && [ -z "$ISSUE" ]; } || { [ -z "$PR" ] && [ -n "$ISSUE" ]; } || argerr "publish には PR= か ISSUE= のどちらか1つが要ります"
@@ -90,19 +95,31 @@ HEAD_RE="^[[:space:]]*$(esc "$M1")[[:space:]]*$(esc "$M2")"
 JQ_RE="^[ \\t\\r\\n]*$(esc "$M1" | sed 's/\\/\\\\/g')[ \\t\\r\\n]*$(esc "$M2" | sed 's/\\/\\\\/g')"
 
 GITDIR=$(git rev-parse --absolute-git-dir 2>/dev/null)
-# 置き場は branch ごとに分ける。前の作業で貼らずに残ったものを、次の作業の続きとして数えないため。
-BRANCH=$(git branch --show-current 2>/dev/null | sed 's#[^A-Za-z0-9._-]#_#g')
-[ -n "$BRANCH" ] || BRANCH=_detached
+# 置き場は1つのリポジトリ（の git の管理ディレクトリ）に1つ。branch ごとには分けない。
+# 計画のレビューを base の branch で回してから作業の branch を切っても、判断票を見失わないため。
+# 代わりに、最初の1件を書いたときの branch を .branch に控え、違う branch で叩かれたら find がそう言う。
+BRANCH=$(git branch --show-current 2>/dev/null)
+[ -n "$BRANCH" ] || BRANCH='(detached HEAD)'
 BASE=
 DIR=
-[ -n "$GITDIR" ] && BASE=$GITDIR/$STORE/$BRANCH && DIR=$BASE/$SUB
+[ -n "$GITDIR" ] && BASE=$GITDIR/$STORE && DIR=$BASE/$SUB
 files() { ls "$DIR" 2>/dev/null | grep -E '^[0-9]+\.md$' | sort -n; }
+# 置き場の残りを書き始めた branch が今の branch と違えば、それを知らせる1文を返す。
+other_branch() {
+  [ -r "$DIR/.branch" ] || return 0
+  b=$(cat "$DIR/.branch")
+  [ "$b" = "$BRANCH" ] || printf '（置き場の判断票は branch %s で書き始めたものです。この作業の続きでなければ、使わずに止まって人間に伝えます）' "$b"
+}
 
 # 遷移表の最後の行の周の番号（<details> より前だけを見る）。無ければ 0。
 last_round() { awk '/^<details>/ { exit } /^[|] *[0-9]+周目 *[|]/ { n = $0; sub(/^[|] */, "", n); sub(/周目.*/, "", n); last = n + 0 } END { print last + 0 }' "$1"; }
 rows() { awk '/^<details>/ { exit } /^[|] *[0-9]+周目 *[|]/ { n++ } END { print n + 0 }' "$1"; }
 
 TARGET=${PR:-$ISSUE}
+# 一時ファイルは1つのディレクトリにまとめ、終わるときに消す。
+WORK=$(mktemp -d) || { echo "貼れませんでした（一時ディレクトリを作れません）"; exit 1; }
+trap 'rm -rf "$WORK"' EXIT
+trap 'exit 1' HUP INT TERM
 VIEWER=
 # 自分の login。読めなければ空のまま非0（呼び出し元が止まる）。
 viewer() {
@@ -116,7 +133,7 @@ viewer() {
 # POSIX sh には pipefail が無いので、gh の出力はファイルへ受けてから終了コードを見る。
 latest_remote() {
   viewer || return 1
-  _t=$(mktemp) || return 1
+  _t=$WORK/latest
   gh api "repos/$REPO/issues/$TARGET/comments?per_page=100" --paginate \
     --jq ".[] | select(((.body // \"\") | test(\"$JQ_RE\")) and ((.user.login == \"$VIEWER\") or (\"$KIND\" == \"実装\" and (.author_association == \"OWNER\" or .author_association == \"MEMBER\" or .author_association == \"COLLABORATOR\")))) | \"\(.id) \(if .user.login == \"$VIEWER\" then \"own\" else \"other\" end)\"" \
     > "$_t" 2>/dev/null || { rm -f "$_t"; return 1; }
@@ -126,8 +143,8 @@ latest_remote() {
 }
 # コメント1件の本文を、改行を LF にして $2 へ書く。失敗は非0。
 get_body() {
-  gh api "repos/$REPO/issues/comments/$1" --jq .body > "$2.raw" 2>/dev/null || return 1
-  tr -d '\r' < "$2.raw" | sed '/[^[:space:]]/,$!d' > "$2"
+  gh api "repos/$REPO/issues/comments/$1" --jq .body > "$2.raw" 2>/dev/null || { rm -f "$2.raw"; return 1; }
+  tr -d '\r' < "$2.raw" | sed '/[^[:space:]]/,$!d' > "$2"; rm -f "$2.raw"
 }
 
 case "$CMD" in
@@ -140,26 +157,27 @@ find)
     else
       ID=$(expr "${F%.md}" + 0)
       L=$(last_round "$DIR/$F")
+      OB=$(other_branch)
       if [ "$L" -gt 0 ]; then
-        echo "前の判断票があります。今回は $((L + 1)) 周目です。post は ID=$ID NO=$((L + 1)) で叩きます"
+        echo "前の判断票があります。今回は $((L + 1)) 周目です。post は ID=$ID NO=$((L + 1)) で叩きます$OB"
       else
-        echo "前の判断票はありますが、遷移表を読めません。post は ID=$ID と、あなたが数えている今回の周の番号で叩きます"
+        echo "前の判断票はありますが、遷移表を読めません。post は ID=$ID と、あなたが数えている今回の周の番号で叩きます$OB"
       fi
     fi
     exit 0
+  fi
+  if [ -n "$DIR" ] && [ -n "$(files)" ]; then
+    echo "手元の置き場に、まだ貼っていない判断票があります。先に publish を叩いてから、find をやり直してください$(other_branch)"; exit 0
   fi
   if ! GOT=$(latest_remote); then
     echo "判断票を探せませんでした（gh api が失敗したか、自分の login を読めません）。1周目として貼らないでください"; exit 1
   fi
   if [ -z "$GOT" ]; then
-    if [ -n "$DIR" ] && [ -n "$(files)" ]; then
-      echo "手元の置き場に、まだ貼っていない判断票があります。先に publish を叩いてから、find をやり直してください"; exit 0
-    fi
     echo "前の判断票はありません。今回は1周目です。post は ID= を空のまま、NO=1 で叩きます"; exit 0
   fi
   ID=${GOT%% *}; WHO=${GOT#* }
   OWNARG=; [ "$WHO" = own ] || OWNARG=' OWN=no'
-  T=$(mktemp)
+  T=$WORK/found
   if ! get_body "$ID" "$T"; then
     echo "判断票を探せませんでした（判断票 $ID を読めません）。1周目として貼らないでください"; exit 1
   fi
@@ -174,11 +192,11 @@ find)
 publish)
   [ -n "$DIR" ] || { echo "貼れませんでした（git のリポジトリの中で叩いてください）"; exit 1; }
   LIST=$(files)
-  [ -n "$LIST" ] || { echo "貼るものがありません（手元の置き場は空です）"; exit 0; }
+  [ -n "$LIST" ] || { rm -f "$DIR/.branch"; echo "貼るものがありません（手元の置き場は空です）"; exit 0; }
   DONE_DIR=$BASE/published-$SUB
   mkdir -p "$DONE_DIR" || { echo "貼れませんでした（置き場に書けません）"; exit 1; }
   # 二重に貼らないため、貼る先に在る判断票（印で始まるもの）の本文を先に読む。
-  EX=$(mktemp -d) || { echo "貼れませんでした（一時ディレクトリを作れません）"; exit 1; }
+  EX=$WORK/existing && mkdir "$EX" || { echo "貼れませんでした（一時ディレクトリを作れません）"; exit 1; }
   if ! gh api "repos/$REPO/issues/$TARGET/comments?per_page=100" --paginate \
     --jq ".[] | select((.body // \"\") | test(\"$JQ_RE\")) | .id" > "$EX/ids" 2>/dev/null \
     || grep -Evq '^[0-9]+$' "$EX/ids"; then
@@ -206,6 +224,7 @@ publish)
     mv "$DIR/$f" "$DONE_DIR/$(date +%Y%m%d%H%M%S)-$f" \
       || { echo "貼れませんでした（ファイル $f を貼り終えた印へ移せません。もう一度叩くと、同じものは貼らずに移します）"; exit 1; }
   done
+  rm -f "$DIR/.branch"
   if [ "$n" -gt 0 ]; then echo "貼りました（$n 件）"; else echo "貼るものがありません（同じ判断票が貼る先に在ります）"; fi
   exit 0
   ;;
@@ -215,9 +234,13 @@ esac
 [ -n "$NOTE" ] || NOTE=/dev/null
 for f in "$COUNTS" "$NOTE" "$ROUND"; do
   if [ -z "$f" ] || [ ! -r "$f" ]; then
-    argerr "COUNTS= と ROUND= には、読めるファイルを渡します: ${f:-空}"
+    argerr "COUNTS= / NOTE= / ROUND= には、読めるファイルを渡します: ${f:-空}"
   fi
 done
+# COUNTS の形は書く前に確かめる（awk の {4} は古い mawk が解釈しないので、grep -E で見る）。
+head -n 1 "$COUNTS" | grep -Eq '^[|]( *[0-9]+ *[|]){4} *$' \
+  || argerr "COUNTS= の1行目は | C | H | M | L | の形（数字4つ）です"
+
 if [ -z "$TO" ] && [ -n "$DIR" ] && [ -n "$(files)" ]; then
   # 手元に残りが在るまま貼る先へ書き足すと、残りの周が貼られないまま遷移表が先へ進む。
   argerr "手元の置き場に、まだ貼っていない判断票が在ります。先に publish を叩いてから、find からやり直します"
@@ -230,8 +253,8 @@ if [ -n "$TO" ]; then
   fi
 fi
 
-OLD=$(mktemp)
-NEW=$(mktemp)
+OLD=$WORK/old
+NEW=$WORK/new
 # 前の判断票（OLD）へ、今回の行・削除の行・<details> を足して NEW を作る。
 #   keep=1 なら前の周の <details> を残す。first>0 なら OLD は空の遷移表で、その番号から始める。
 build() {
@@ -243,7 +266,7 @@ build() {
     END {
       if (first) { lt = sep; last = first - 1; fd = NR + 1 }
       if (!fd || !lt) exit 3
-      if ((getline c < countsf) <= 0 || c !~ /^[|]( *[0-9]+ *[|]){4} *$/) exit 4
+      if ((getline c < countsf) <= 0) exit 4
       no = last + 1
       for (i = 1; i <= lt; i++) print l[i]
       print "| " no "周目 " c
@@ -262,7 +285,8 @@ build() {
 # 先頭が2行の印のままで、遷移表の行がちょうど1つ増え、60,000 文字以下であること（GitHub の上限は 65,536）。
 ok() {
   N=$(LC_ALL=C.UTF-8 wc -m < "$NEW" | tr -d ' ')
-  if [ "$N" -le 0 ] || [ "$N" -gt 60000 ]; then REASON="60,000 文字を超えます（$N 文字）"; return 1; fi
+  case "$N" in '' | *[!0-9]* | 0) REASON="本文の文字数を数えられません"; return 1 ;; esac
+  if [ "$N" -gt 60000 ]; then REASON="60,000 文字を超えます（$N 文字）"; return 1; fi
   head -n 3 "$NEW" | tr '\n' ' ' | grep -Eq "$HEAD_RE" || { REASON="先頭が2行の印になりません"; return 1; }
   [ "$(rows "$NEW")" -eq $(( $(rows "$OLD") + 1 )) ] || { REASON="遷移表の行がちょうど1つ増えません"; return 1; }
 }
@@ -273,47 +297,52 @@ next_file() {
   awk -v n="${n:-0}" 'BEGIN { printf "%02d.md", n + 1 }'
 }
 # 置き場のファイルを、同じディレクトリの一時ファイルから差し替える（途中で落ちても元が残る）。
-put_file() { t=$(mktemp "$DIR/.put.XXXXXX" 2>/dev/null) && cat "$NEW" > "$t" && mv "$t" "$DIR/$1"; }
+put_file() {
+  [ -n "$(files)" ] || printf '%s\n' "$BRANCH" > "$DIR/.branch" || return 1
+  t=$(mktemp "$DIR/.put.XXXXXX" 2>/dev/null) && cat "$NEW" > "$t" && mv "$t" "$DIR/$1"
+}
 WHERE=
 post_new() {
   if [ -n "$TO" ]; then
     f=$(next_file) && put_file "$f" && WHERE="（手元の置き場。ファイル ${f%.md}）"
   else
-    gh api --method POST "repos/$REPO/issues/$TARGET/comments" -F body=@"$NEW" --jq .html_url > /dev/null
+    gh api --method POST "repos/$REPO/issues/$TARGET/comments" -F body=@"$NEW" --jq .html_url > /dev/null \
+      || { REASON="GitHub へ書けません。書けていることもあるので、段0 からやり直します"; return 1; }
   fi
 }
 
 DONE=
-case "$ID" in
-  '' | *[!0-9]*) ;;
-  *)
+REASON=
+if [ -n "$ID" ]; then
     if [ -n "$TO" ]; then
       cat "$DIR/$(fname "$ID")" > "$OLD" 2>/dev/null || argerr "置き場に ID= のファイルがありません。find から叩き直します"
     else
       get_body "$ID" "$OLD" || { echo "貼れませんでした（前の判断票 $ID を読めません。find からやり直します）"; exit 1; }
     fi
-    if head -n 3 "$OLD" | tr '\n' ' ' | grep -Eq "$HEAD_RE"; then
-      if [ -n "$TO" ] && build 1 0 && ok && put_file "$(fname "$ID")"; then
-        DONE=1; echo "前の判断票へ書き足しました（$N 文字。手元の置き場）"
-      elif [ -z "$TO" ] && [ "$OWN" != no ] && build 1 0 && ok \
-        && gh api --method PATCH "repos/$REPO/issues/comments/$ID" -F body=@"$NEW" > /dev/null; then
-        DONE=1; echo "前の判断票へ書き足しました（$N 文字）"
-      elif build 0 0 && ok && post_new; then
+    # ID= が別の KIND の判断票や、判断票でないコメントを指していたら、新しく作らずに止まる。
+    head -n 3 "$OLD" | tr '\n' ' ' | grep -Eq "$HEAD_RE" \
+      || argerr "ID=$ID は $KIND の判断票ではありません（先頭が2行の印ではありません）。find から叩き直します"
+    if [ -n "$TO" ] && build 1 0 && ok && put_file "$(fname "$ID")"; then
+      DONE=1; echo "前の判断票へ書き足しました（$N 文字。手元の置き場。ファイル $(fname "$ID" | sed 's/\.md$//')）"
+    elif [ -z "$TO" ] && [ "$OWN" != no ] && build 1 0 && ok \
+      && gh api --method PATCH "repos/$REPO/issues/comments/$ID" -F body=@"$NEW" > /dev/null; then
+      DONE=1; echo "前の判断票へ書き足しました（$N 文字）"
+    else
+      # 書き足せないとき（上限・別のアカウント・PATCH の失敗）は、遷移表を写して新しく1件にする。
+      # これにも失敗したら止まる。遷移表の無い判断票へは落とさない。
+      REASON=
+      if build 0 0 && ok && post_new; then
         DONE=1; echo "前の判断票へ書き足せないので、遷移表を写して新しく1件貼りました$WHERE"
+      else
+        echo "貼れませんでした（${REASON:-前の判断票を読み直せません}）"; exit 1
       fi
     fi
-    ;;
-esac
-if [ -z "$DONE" ]; then
-  case "$NO" in
-    '' | *[!0-9]* | 0) echo "NO= に今回の周の番号を書いてから、もう一度叩いてください"; exit 1 ;;
-  esac
+else
+  [ -n "$NO" ] && [ "$NO" != 0 ] || { echo "NO= に今回の周の番号を書いてから、もう一度叩いてください"; exit 1; }
   printf '%s\n%s\n%s\n\n| 周 | CRITICAL | HIGH | MEDIUM | LOW |\n| --- | --- | --- | --- | --- |\n\n' "$M1" "$M2" "$TITLE" > "$OLD"
-  REASON=
   if build 0 "$NO" && ok && post_new; then
     echo "新しく1件貼りました（${NO}周目から）$WHERE"
   else
-    [ -n "$REASON" ] || REASON="COUNTS= の形（| C | H | M | L |）か、書き込みを確かめてください"
-    echo "貼れませんでした（$REASON）"; exit 1
+    echo "貼れませんでした（${REASON:-判断票の本文を組み立てられません}）"; exit 1
   fi
 fi
