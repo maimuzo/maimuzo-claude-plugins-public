@@ -12,6 +12,11 @@
       "name": "short-movie",
       "source": "./plugins/short-movie",
       "description": "製品の特徴を1つ伝える15〜30秒の紹介動画を、人間の確認を挟みながら作る"
+    },
+    {
+      "name": "review-loop",
+      "source": "./plugins/review-loop",
+      "description": "計画 → 設計レビューのループ → 実装 → 実装レビューのループ → 判断票つきの pull request → 人間へマージを頼む、までを、CLI・デスクトップ・claude.ai のプロジェクトのどれでも同じ手順で回す"
     }
   ]
 }
