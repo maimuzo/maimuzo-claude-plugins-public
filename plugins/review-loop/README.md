@@ -19,9 +19,20 @@
 /plugin install review-loop@maimuzo-public
 ```
 
-### リポジトリを開いただけで効かせる
+### claude.ai のプロジェクト・クラウドのセッションで使う
 
-claude.ai のプロジェクトのクラウドのセッションのように、毎回まっさらな環境で開く場合は、使うリポジトリの `.claude/settings.json` に書いて commit します（[Claude Code のドキュメント](https://code.claude.com/docs/en/plugins/org)）。
+クラウドのセッションは、手元の `~/.claude/settings.json` も、リポジトリの `.claude/settings.json` の `extraKnownMarketplaces` も読みません（[What carries over from your setup](https://code.claude.com/docs/en/cloud-environments#what-carries-over-from-your-setup)）。
+claude.ai のアカウントへ足します（[Install a plugin の Cloud session](https://code.claude.com/docs/en/plugins/install#install-a-plugin)）。
+
+1. [claude.ai/customize/plugins](https://claude.ai/customize/plugins) で、マーケットプレイスとして GitHub の `maimuzo/maimuzo-claude-plugins-public` を足す
+2. `review-loop` を有効にする
+3. 新しいセッション（スレッド）を始める
+
+アカウントへ足したプラグインは、サインインしているターミナルの Claude Code にも `review-loop@synced` として届きます。
+
+### リポジトリの協力者に揃えて使ってもらう（ターミナル）
+
+使うリポジトリの `.claude/settings.json` に書いて commit すると、そのフォルダを信頼した人の Claude Code がマーケットプレイスを登録します（[Require plugins per repository](https://code.claude.com/docs/en/plugins/org#require-plugins-per-repository)）。インストールは各自が1回行います（`claude plugin install review-loop@maimuzo-public --scope project`）。
 
 ```json
 {
