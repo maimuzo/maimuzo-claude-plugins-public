@@ -4,7 +4,7 @@ description: review-loop で、設計レビューと実装レビューの判断�
 user-invocable: false
 ---
 
-判断票の本文の先頭には、2行の印をこの順で置きます。計画は `<AI の印>` → `<!-- design-review-result -->`、実装は `<!-- code-review-result -->` → `<AI の印>`。`<AI の印>` は実行環境の決まりの「AI の印」です。スクリプトは環境変数 `REVIEW_LOOP_AGENT_MARK` で受け取るので、下の囲みはどれも、叩く行の頭でその値を渡します（`REVIEW_LOOP_AGENT_MARK='<AI の印>' sh …`）。**この1つを落とすと、実行環境の印ではなく既定の `<!-- review-loop:agent -->` で書き・探します。**
+判断票の本文の先頭には、2行の印をこの順で置きます。計画は `<AI の印>` → `<!-- design-review-result -->`、実装は `<!-- code-review-result -->` → `<AI の印>`。`<AI の印>` は実行環境の決まりの「AI の印」です（このプロジェクトの決まりが印を決めていれば、そちら）。スクリプトは環境変数 `REVIEW_LOOP_AGENT_MARK` で受け取るので、下の囲みはどれも、叩く行の頭でその値を渡します（`REVIEW_LOOP_AGENT_MARK='<AI の印>' sh …`）。**この1つを落とすと、実行環境の印ではなく既定の `<!-- review-loop:agent -->` で書き・探します。**
 周ごとに新しいコメントを足さず、前の周の判断票へ書き足します。探すのは段0 の `verdict.sh find`、貼るのは段5 の `verdict.sh post` で、段5 は1つの周で1回だけ叩きます。
 判断票をエディタやツールの Edit で直接書き換えません。
 
@@ -21,7 +21,7 @@ user-invocable: false
 | 計画（`KIND=計画`） | issue のコメント（`ISSUE=<番号>`） | issue が無い作業では、手元の置き場（`TO=手元`）。pull request を作ったら、その pull request へ貼る |
 | 実装（`KIND=実装`） | pull request のコメント（`PR=<番号>`） | pull request を作る前は、手元の置き場（`TO=手元`）。作ったら貼る |
 
-手元の置き場は、checkout（worktree）ごとの git の管理ディレクトリの中（`$(git rev-parse --absolute-git-dir)/review-loop-verdicts/plan/` と `…/impl/`）です。commit に混ざりません。branch ごとには分けません（計画のレビューを回してから作業の branch を切っても、判断票を見失わないため）。代わりに、最初の1件を書いたときの branch を控えておき、別の branch で段0 を叩くと、それを知らせる1文が付きます。計画のレビューのあとに `git worktree add` で別の checkout を作ったときは、自分の置き場が空なら、ほかの checkout の置き場の残りを知らせる1文が付きます。公開のコメントにこのパスを書きません（ほかの checkout を知らせる1文に出るパスも写しません）。checkout を `git worktree remove` で消すと、その置き場も消えるので、貼り終えてから消します。
+手元の置き場は、checkout（worktree）ごとの git の管理ディレクトリの中（`$(git rev-parse --absolute-git-dir)/review-loop-verdicts/plan/` と `…/impl/`）です。commit に混ざりません。branch ごとには分けません（計画のレビューを回してから作業の branch を切っても、判断票を見失わないため）。代わりに、最初の1件を書いたときの branch と時刻を控えておき、置き場の続きを案内するとき（段0 と publish）は毎回、それと最初の受け入れ目標を知らせる1文が付きます。計画のレビューのあとに `git worktree add` で別の checkout を作ったときは、自分の置き場が空なら、ほかの checkout の置き場の残りを知らせる1文が付きます。公開のコメントにこのパスを書きません（ほかの checkout を知らせる1文に出るパスも写しません）。checkout を `git worktree remove` で消すと、その置き場も消えるので、貼り終えてから消します。
 
 `REPO=` は貼る先（あとで貼る先）のリポジトリ（`owner/repo`）です。
 
@@ -157,6 +157,7 @@ REVIEW_LOOP_AGENT_MARK='<AI の印>' sh '<plugin>/scripts/verdict.sh' post KIND=
 pull request を作ったら（「finishing-pull-request」）、draft を外す前に、置き場の判断票を全部貼ります。
 
 ```bash
+# 1回目は何も貼らず、置き場の判断票の出どころを出します。確かめたら YES=1 を足して叩き直します
 REVIEW_LOOP_AGENT_MARK='<AI の印>' sh '<plugin>/scripts/verdict.sh' publish KIND=実装 REPO='<owner>/<repo>' PR=<番号>
 # issue が無い作業では、計画も必ず叩きます（置き場が空なら「貼るものがありません」が出るだけです）:
 REVIEW_LOOP_AGENT_MARK='<AI の印>' sh '<plugin>/scripts/verdict.sh' publish KIND=計画 REPO='<owner>/<repo>' PR=<番号>
@@ -164,6 +165,7 @@ REVIEW_LOOP_AGENT_MARK='<AI の印>' sh '<plugin>/scripts/verdict.sh' publish KI
 
 | 出た文 | すること |
 | --- | --- |
+| 「まだ貼っていません。置き場に N 件あります（置き場の判断票は … で書き始めたもので、最初の受け入れ目標は「…」です…）」 | 書き始めた時刻・branch・受け入れ目標が、いまの作業のものかを確かめます。そうなら、同じコマンドに `YES=1` を足して叩き直します。別の作業の残りなら、貼らずに止まって人間に伝えます（実行環境の決まりの「訊いて止まる」） |
 | 「貼りました」「貼るものがありません」 | 次へ進みます（貼る先に同じ本文が在るものは、貼らずに貼り終えた印へ移します）。ただし末尾に「（この checkout の置き場は空ですが、ほかの checkout の置き場に…）」が付いたら、名指しされた checkout の判断票がこの作業のものかを確かめ、そうなら、その checkout へ移って同じ publish を叩きます |
 | 「引数を直して、もう一度叩いてください」 | 括弧の中の理由のとおりに直して、もう一度叩きます。何も貼っていません |
 | 「貼れませんでした（ファイル … の先頭が2行の印ではありません…）」 | やり直しません。叩いたときの `<AI の印>` が、書いたときの印と違うことが多いので、実行環境の決まりの「AI の印」と見比べます。同じなのに出るなら、止まって人間に伝えます |

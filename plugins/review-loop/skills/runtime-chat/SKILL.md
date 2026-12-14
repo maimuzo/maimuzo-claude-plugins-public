@@ -51,7 +51,7 @@ gh api 'repos/<owner>/<repo>/pulls?state=all&head=<owner>:<branch>' --jq '.[] | 
 - このプロジェクトの決まりにあるテストを、手元で全部通してから commit します。決まりが無ければ、リポジトリの文書（README・CONTRIBUTING）、次に CI の定義（`.github/workflows/` など）からテストの段を探して流します。
 - **デプロイ・公開・外部への書き込み・秘密の要る段は走らせません。**名前が test でも、中で外へ書き込む段は除きます。
 - この機械では走らせられない段（要るサービスやポートが無い）と、向け先の branch でも同じ失敗で赤い段は、名前と理由を判断票に書いて除きます。黙って除きません。
-- 「向け先の branch でも赤い」は、自分の変更を含まない状態で確かめます。作業中の worktree で向け先を checkout せず、別の場所へ取り出して流します（取り出す・流す・消すを1回の Bash の呼び出しで叩きます。シェルの変数は呼び出しをまたいで残りません: `git fetch origin <向け先> && D=$(mktemp -d) && git worktree add --detach "$D/base" "$(git merge-base HEAD FETCH_HEAD)" && (cd "$D/base" && <その段のコマンド>); rc=$?; git worktree remove --force "$D/base"; rmdir "$D"; echo "base での終了コード=$rc"`。判定は最後の1行で読みます）。取り出せない・そこでも流せないときは、除かずに止まって人間に伝えます（「訊いて止まる」）。
+- 「向け先の branch でも赤い」は、自分の変更を含まない状態で確かめます。作業中の worktree で向け先を checkout せず、別の場所へ取り出して流します（取り出す・流す・消すを1回の Bash の呼び出しで叩きます。シェルの変数は呼び出しをまたいで残りません: `git fetch origin <向け先> && D=$(mktemp -d) && git worktree add --detach "$D/base" "$(git merge-base HEAD FETCH_HEAD)" && echo '取り出しました' && (cd "$D/base" && <手元と同じ準備（依存の導入など）> && <その段のコマンド>); rc=$?; [ -n "$D" ] && git worktree remove --force "$D/base" && rmdir "$D"; echo "終了コード=$rc"`）。「取り出しました」が出ていなければ、取り出せていません。準備で落ちたときも、流せていません。どちらも除かずに止まります。除くのは、base でその段が流れて、手元と同じ失敗の文面で落ちたときだけです。取り出せない・そこでも流せないときは、除かずに止まって人間に伝えます（「訊いて止まる」）。
 - 落ちたら直してから commit します。落ちたものだけを流し直してかまいません。テストを消す・弱めることで通しません。直せなければ、pull request を作らずに止まり、何が落ちていて何を試したかを人間に伝えます（「訊いて止まる」）。
 - **周のあいだは push しません。**push は pull request を作るときです（「finishing-pull-request」）。CI の枠を使わないためと、レビュー中の commit が人の目に触れないためです。
 - commit メッセージの形は、このプロジェクトの決まりに従います。

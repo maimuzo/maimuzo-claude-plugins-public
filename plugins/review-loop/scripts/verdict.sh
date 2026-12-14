@@ -8,7 +8,7 @@
 #   sh verdict.sh find    KIND=<計画|実装> REPO=<owner/repo> (ISSUE=<番号> | PR=<番号> | TO=手元)
 #   sh verdict.sh post    KIND=<計画|実装> REPO=<owner/repo> (ISSUE=<番号> | PR=<番号> | TO=手元) \
 #                         ID=<find が出した ID> NO=<find が出した周の番号> COUNTS=<ファイル> ROUND=<ファイル> [NOTE=<ファイル>] [OWN=no] [RESET=1]
-#   sh verdict.sh publish KIND=<計画|実装> REPO=<owner/repo> (PR=<番号> | ISSUE=<番号>)
+#   sh verdict.sh publish KIND=<計画|実装> REPO=<owner/repo> (PR=<番号> | ISSUE=<番号>) [YES=1]
 #
 #   KIND=     計画 か 実装
 #   REPO=     貼る先の issue か pull request があるリポジトリ（owner/repo）。TO=手元 のときも、あとで貼る先を書く
@@ -22,6 +22,7 @@
 #   ROUND=    今回の周の中身（<details> の中と同じもの）を書いたファイル
 #   OWN=      find が OWN=no を出したときだけ no（前の判断票が別のアカウントのもの）。書き換えずに、遷移表を写して新しく貼る
 #   RESET=1   TO=手元 で数え直すとき
+#   YES=1     publish で、置き場の判断票がいまの作業のものだと確かめたあと。無ければ何も貼らず、出どころを出す
 #
 # 環境変数:
 #   REVIEW_LOOP_AGENT_MARK  AI が書いたことを示す印。既定は `<!-- review-loop:agent -->`。
@@ -40,7 +41,7 @@ STORE=${REVIEW_LOOP_STORE:-review-loop-verdicts}
 
 CMD=$1
 [ $# -gt 0 ] && shift
-KIND= REPO= ISSUE= PR= TO= ID= NO= COUNTS= NOTE= ROUND= OWN= RESET=
+KIND= REPO= ISSUE= PR= TO= ID= NO= COUNTS= NOTE= ROUND= OWN= RESET= YES=
 for a in "$@"; do
   case "$a" in
     KIND=*) KIND=${a#KIND=} ;;
@@ -55,6 +56,7 @@ for a in "$@"; do
     ROUND=*) ROUND=${a#ROUND=} ;;
     OWN=*) OWN=${a#OWN=} ;;
     RESET=*) RESET=${a#RESET=} ;;
+    YES=*) YES=${a#YES=} ;;
     *) echo "引数を直して、もう一度叩いてください（知らない引数があります: $a）"; exit 2 ;;
   esac
 done
@@ -70,7 +72,7 @@ for v in "$ISSUE" "$PR" "$ID" "$NO"; do
   case "$v" in '' ) ;; *[!0-9]*) argerr "ISSUE= / PR= / ID= / NO= は数字だけを書きます" ;; esac
 done
 case "$OWN" in '' | no) ;; *) argerr "OWN= は no か空です" ;; esac
-case "$AGENT_MARK" in *'"'* | *'\\'*) argerr "REVIEW_LOOP_AGENT_MARK に \" と \\ は使えません" ;; esac
+case "$AGENT_MARK" in *'"'* | *\\*) argerr "REVIEW_LOOP_AGENT_MARK に \" と \\ は使えません" ;; esac
 case "$AGENT_MARK" in '<!--'*'-->') ;; *) argerr "REVIEW_LOOP_AGENT_MARK は <!-- … --> の形の1つの印です（置き換え語が残っていないか確かめます）" ;; esac
 case "$AGENT_MARK" in *'<!--'*'<!--'* | *'
 '*) argerr "REVIEW_LOOP_AGENT_MARK は <!-- … --> の形の1つの印です" ;; esac
@@ -118,12 +120,12 @@ others() {
     _g=$(git -C "$_w" rev-parse --absolute-git-dir 2>/dev/null) || continue
     _d=$_g/$STORE/$SUB
     ls "$_d" 2>/dev/null | grep -Eq '^[0-9]+\.md$' || continue
-    _b=$(cat "$_d/.branch" 2>/dev/null)
+    _b=$(sed -n 1p "$_d/.branch" 2>/dev/null)
     _hit="$_hit ${_w}（branch ${_b:-不明}）"
   done < "$WORK/wts"
   [ -z "$_hit" ] || printf '（この checkout の置き場は空ですが、ほかの checkout の置き場に貼っていない判断票が在ります:%s。この作業のものなら、その checkout へ移って同じコマンドを叩きます。別の作業のものなら使いません）' "$_hit"
 }
-# 置き場の残りを書き始めた branch が今の branch と違えば、それを知らせる1文を返す。
+# 置き場に残りが在れば、書き始めた時刻・branch・最初の受け入れ目標を知らせる1文を返す（branch が同じでも返す）。
 origin_note() {
   _f=$(files | head -n 1)
   [ -n "$_f" ] || return 0
@@ -214,6 +216,10 @@ find)
 publish)
   [ -n "$DIR" ] || { echo "貼れませんでした（git のリポジトリの中で叩いてください）"; exit 1; }
   LIST=$(files)
+  if [ -n "$LIST" ] && [ "$YES" != 1 ]; then
+    # 別の作業の残りを黙って貼らないため、1回目は貼らずに出どころを見せる。
+    echo "まだ貼っていません。置き場に $(printf '%s\n' $LIST | wc -l | tr -d ' ') 件あります$(origin_note)。いまの作業のものなら、YES=1 を足して叩き直します"; exit 0
+  fi
   [ -n "$LIST" ] || { rm -f "$DIR/.branch"; echo "貼るものがありません（手元の置き場は空です）$(others)"; exit 0; }
   DONE_DIR=$BASE/published-$SUB
   mkdir -p "$DONE_DIR" || { echo "貼れませんでした（置き場に書けません）"; exit 1; }
