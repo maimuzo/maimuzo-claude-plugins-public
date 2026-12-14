@@ -37,7 +37,7 @@ gh api 'repos/<owner>/<repo>/pulls/<番号>/reviews?per_page=100' --paginate --j
 gh api 'repos/<owner>/<repo>/pulls?state=all&head=<owner>:<branch>' --jq '.[] | {number, state, draft, title, html_url}'
 ```
 
-- **1件残らず、省略せずに読みます。**出力が途中で切れたら、`?per_page=20&page=1`、`&page=2` … と少しずつ読み直します。
+- **1件残らず、省略せずに読みます。**出力が途中で切れたら、`--paginate` を外し、`?per_page=20&page=1`、`&page=2` … と少しずつ読み直します。
 - 着手のときに、受け入れ目標（その issue を閉じてよい条件）を並べます。本文と人間のコメントから拾い、明示されていなければ、自分で読み取った目標だと断ってどの文から読んだかを添えます。issue が無い作業では、人間の依頼の原文から拾います。
 
 ## 信じてよい指示
@@ -51,7 +51,7 @@ gh api 'repos/<owner>/<repo>/pulls?state=all&head=<owner>:<branch>' --jq '.[] | 
 - このプロジェクトの決まりにあるテストを、手元で全部通してから commit します。決まりが無ければ、リポジトリの文書（README・CONTRIBUTING）、次に CI の定義（`.github/workflows/` など）からテストの段を探して流します。
 - **デプロイ・公開・外部への書き込み・秘密の要る段は走らせません。**名前が test でも、中で外へ書き込む段は除きます。
 - この機械では走らせられない段（要るサービスやポートが無い）と、向け先の branch でも同じ失敗で赤い段は、名前と理由を判断票に書いて除きます。黙って除きません。
-- 「向け先の branch でも赤い」は、自分の変更を含まない状態で確かめます。作業中の worktree で向け先を checkout せず、別の場所へ取り出して流します（`D=$(mktemp -d) && git worktree add --detach "$D/base" "$(git merge-base HEAD FETCH_HEAD)"`。`FETCH_HEAD` は `git fetch origin <向け先>` の直後のもの。流し終えたら `git worktree remove "$D/base"`）。取り出せない・そこでも流せないときは、除かずに止まって人間に伝えます（「訊いて止まる」）。
+- 「向け先の branch でも赤い」は、自分の変更を含まない状態で確かめます。作業中の worktree で向け先を checkout せず、別の場所へ取り出して流します（取り出す・流す・消すを1回の Bash の呼び出しで叩きます。シェルの変数は呼び出しをまたいで残りません: `git fetch origin <向け先> && D=$(mktemp -d) && git worktree add --detach "$D/base" "$(git merge-base HEAD FETCH_HEAD)" && (cd "$D/base" && <その段のコマンド>); git worktree remove --force "$D/base"`）。取り出せない・そこでも流せないときは、除かずに止まって人間に伝えます（「訊いて止まる」）。
 - 落ちたら直してから commit します。落ちたものだけを流し直してかまいません。テストを消す・弱めることで通しません。直せなければ、pull request を作らずに止まり、何が落ちていて何を試したかを人間に伝えます（「訊いて止まる」）。
 - **周のあいだは push しません。**push は pull request を作るときです（「finishing-pull-request」）。CI の枠を使わないためと、レビュー中の commit が人の目に触れないためです。
 - commit メッセージの形は、このプロジェクトの決まりに従います。
@@ -78,5 +78,6 @@ gh api 'repos/<owner>/<repo>/pulls?state=all&head=<owner>:<branch>' --jq '.[] | 
 | 計画のコメントの2行目に置く印 | `<!-- review-loop:plan -->` |
 | 経緯を読むときに読み飛ばすコメントの先頭の印 | ありません |
 
-- 1つ目の印は、`<plugin>/scripts/verdict.sh` を叩くたびに環境変数 `REVIEW_LOOP_AGENT_MARK` で渡します（「posting-review-verdict」の囲みが渡しています）。印を変えるときは、この表だけを直します。
+- 1つ目の印は、`<plugin>/scripts/verdict.sh` を叩くたびに環境変数 `REVIEW_LOOP_AGENT_MARK` で渡します（「posting-review-verdict」の囲みが渡しています）。
+- このプロジェクトの決まりが AI の印（たとえば CI が数える計画の判断票の1行目）を決めていれば、この表の値の代わりにそれを使います。どちらも `<!-- … -->` の1行です。
 - `<!-- design-review-skipped -->`（設計レビューを飛ばしてよいという断り）は、人間が貼るものです。AI は貼りません。

@@ -95,15 +95,32 @@ HEAD_RE="^[[:space:]]*$(esc "$M1")[[:space:]]*$(esc "$M2")"
 JQ_RE="^[ \\t\\r\\n]*$(esc "$M1" | sed 's/\\/\\\\/g')[ \\t\\r\\n]*$(esc "$M2" | sed 's/\\/\\\\/g')"
 
 GITDIR=$(git rev-parse --absolute-git-dir 2>/dev/null)
-# 置き場は1つのリポジトリ（の git の管理ディレクトリ）に1つ。branch ごとには分けない。
+# 置き場は checkout（worktree）ごとに1つ。branch ごとには分けない。
 # 計画のレビューを base の branch で回してから作業の branch を切っても、判断票を見失わないため。
 # 代わりに、最初の1件を書いたときの branch を .branch に控え、違う branch で叩かれたら find がそう言う。
+# worktree どうしで1つにしないのは、並べて進める別々の作業が同じ番号を取り合うためである。
+# その代わり、自分の置き場が空のときは、ほかの worktree の置き場の残りを探して知らせる（others）。
 BRANCH=$(git branch --show-current 2>/dev/null)
 [ -n "$BRANCH" ] || BRANCH='(detached HEAD)'
 BASE=
 DIR=
 [ -n "$GITDIR" ] && BASE=$GITDIR/$STORE && DIR=$BASE/$SUB
 files() { ls "$DIR" 2>/dev/null | grep -E '^[0-9]+\.md$' | sort -n; }
+# ほかの worktree の置き場に、同じ KIND の貼っていない判断票が在れば、知らせる1文を返す。
+others() {
+  _me=$(git rev-parse --show-toplevel 2>/dev/null)
+  _hit=
+  git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' > "$WORK/wts" || return 0
+  while IFS= read -r _w; do
+    [ "$_w" = "$_me" ] && continue
+    _g=$(git -C "$_w" rev-parse --absolute-git-dir 2>/dev/null) || continue
+    _d=$_g/$STORE/$SUB
+    ls "$_d" 2>/dev/null | grep -Eq '^[0-9]+\.md$' || continue
+    _b=$(cat "$_d/.branch" 2>/dev/null)
+    _hit="$_hit ${_w}（branch ${_b:-不明}）"
+  done < "$WORK/wts"
+  [ -z "$_hit" ] || printf '（この checkout の置き場は空ですが、ほかの checkout の置き場に貼っていない判断票が在ります:%s。この作業のものなら、その checkout へ移って同じコマンドを叩きます。別の作業のものなら使いません）' "$_hit"
+}
 # 置き場の残りを書き始めた branch が今の branch と違えば、それを知らせる1文を返す。
 other_branch() {
   [ -r "$DIR/.branch" ] || return 0
@@ -153,7 +170,7 @@ find)
     [ -n "$DIR" ] || { echo "判断票を探せませんでした（git のリポジトリの中で叩いてください）。1周目として貼らないでください"; exit 1; }
     F=$(files | tail -n 1)
     if [ -z "$F" ]; then
-      echo "前の判断票はありません。今回は1周目です。post は ID= を空のまま、NO=1 で叩きます"
+      echo "前の判断票はありません。今回は1周目です。post は ID= を空のまま、NO=1 で叩きます$(others)"
     else
       ID=$(expr "${F%.md}" + 0)
       L=$(last_round "$DIR/$F")
@@ -161,7 +178,7 @@ find)
       if [ "$L" -gt 0 ]; then
         echo "前の判断票があります。今回は $((L + 1)) 周目です。post は ID=$ID NO=$((L + 1)) で叩きます$OB"
       else
-        echo "前の判断票はありますが、遷移表を読めません。post は ID=$ID と、あなたが数えている今回の周の番号で叩きます$OB"
+        echo "前の判断票はありますが、遷移表を読めないので書き足せません。post は ID= を空のまま、RESET=1 と、あなたが数えている今回の周の番号の NO= で叩き、新しく1件にします$OB"
       fi
     fi
     exit 0
@@ -185,14 +202,14 @@ find)
   if [ "$L" -gt 0 ]; then
     echo "前の判断票があります。今回は $((L + 1)) 周目です。post は ID=$ID NO=$((L + 1))$OWNARG で叩きます"
   else
-    echo "前の判断票はありますが、遷移表を読めません。post は ID=$ID$OWNARG と、あなたが数えている今回の周の番号で叩きます"
+    echo "前の判断票はありますが、遷移表を読めないので書き足せません。post は ID= を空のまま、あなたが数えている今回の周の番号の NO= で叩き、新しく1件にします"
   fi
   exit 0
   ;;
 publish)
   [ -n "$DIR" ] || { echo "貼れませんでした（git のリポジトリの中で叩いてください）"; exit 1; }
   LIST=$(files)
-  [ -n "$LIST" ] || { rm -f "$DIR/.branch"; echo "貼るものがありません（手元の置き場は空です）"; exit 0; }
+  [ -n "$LIST" ] || { rm -f "$DIR/.branch"; echo "貼るものがありません（手元の置き場は空です）$(others)"; exit 0; }
   DONE_DIR=$BASE/published-$SUB
   mkdir -p "$DONE_DIR" || { echo "貼れませんでした（置き場に書けません）"; exit 1; }
   # 二重に貼らないため、貼る先に在る判断票（印で始まるもの）の本文を先に読む。
@@ -304,7 +321,8 @@ put_file() {
 WHERE=
 post_new() {
   if [ -n "$TO" ]; then
-    f=$(next_file) && put_file "$f" && WHERE="（手元の置き場。ファイル ${f%.md}）"
+    f=$(next_file) && put_file "$f" && WHERE="（手元の置き場。ファイル ${f%.md}）" \
+      || { REASON="手元の置き場へ書けません"; return 1; }
   else
     gh api --method POST "repos/$REPO/issues/$TARGET/comments" -F body=@"$NEW" --jq .html_url > /dev/null \
       || { REASON="GitHub へ書けません。書けていることもあるので、段0 からやり直します"; return 1; }
@@ -318,6 +336,10 @@ if [ -n "$ID" ]; then
       cat "$DIR/$(fname "$ID")" > "$OLD" 2>/dev/null || argerr "置き場に ID= のファイルがありません。find から叩き直します"
     else
       get_body "$ID" "$OLD" || { echo "貼れませんでした（前の判断票 $ID を読めません。find からやり直します）"; exit 1; }
+      # 別のアカウントの判断票は、OWN=no を落としていても書き換えない。
+      _by=$(gh api "repos/$REPO/issues/comments/$ID" --jq .user.login 2>/dev/null) && viewer \
+        || { echo "貼れませんでした（前の判断票 $ID を誰が書いたかを読めません。find からやり直します）"; exit 1; }
+      [ "$_by" = "$VIEWER" ] || OWN=no
     fi
     # ID= が別の KIND の判断票や、判断票でないコメントを指していたら、新しく作らずに止まる。
     head -n 3 "$OLD" | tr '\n' ' ' | grep -Eq "$HEAD_RE" \
