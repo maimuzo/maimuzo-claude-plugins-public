@@ -21,7 +21,7 @@ user-invocable: false
 | 計画（`KIND=計画`） | issue のコメント（`ISSUE=<番号>`） | issue が無い作業では、手元の置き場（`TO=手元`）。pull request を作ったら、その pull request へ貼る |
 | 実装（`KIND=実装`） | pull request のコメント（`PR=<番号>`） | pull request を作る前は、手元の置き場（`TO=手元`）。作ったら貼る |
 
-手元の置き場は、git の管理ディレクトリの中（`$(git rev-parse --absolute-git-dir)/review-loop-verdicts/plan/` と `…/impl/`）です。commit に混ざりません。公開のコメントにこのパスを書きません。
+手元の置き場は、git の管理ディレクトリの中の branch ごとの場所（`$(git rev-parse --absolute-git-dir)/review-loop-verdicts/<branch>/plan/` と `…/impl/`）です。commit に混ざらず、別の branch の作業の残りを続きとして数えません。公開のコメントにこのパスを書きません。
 
 `REPO=` は貼る先（あとで貼る先）のリポジトリ（`owner/repo`）です。
 
@@ -109,7 +109,7 @@ sh '<plugin>/scripts/verdict.sh' find KIND=計画 REPO='<owner>/<repo>' ISSUE=<i
 
 ### 段5. 判断票を貼る
 
-**囲みの中身を、1回の Bash の呼び出しでそのまま叩きます。**書き換えるのは、貼る先（段0 と同じ）・`ID=` と `NO=` の右・3つのヒアドキュメントの中身だけです。
+**囲みの中身を、1回の Bash の呼び出しでそのまま叩きます。**書き換えるのは、`KIND=` と貼る先（どちらも段0 と同じ）・`ID=` と `NO=` の右・段0 が `OWN=no` を出したときの `OWN=no`・3つのヒアドキュメントの中身だけです。**段0 が `OWN=no` を出したのに落とすと、別のアカウントの判断票を書き換えます。**
 
 | ヒアドキュメント | 中身 |
 | --- | --- |
@@ -135,6 +135,7 @@ ROUND
 sh '<plugin>/scripts/verdict.sh' post KIND=計画 REPO='<owner>/<repo>' ISSUE=<issue の番号> \
   ID=<段0 が出した ID。前の判断票が無いときと、数え直すときは空のまま> \
   NO=<段0 が出した今回の周の番号。数え直すときは 1> \
+  <段0 が OWN=no を出したときだけ OWN=no。出なければこの行ごと消す> \
   COUNTS="$COUNTS" NOTE="$NOTE" ROUND="$ROUND"
 ```
 
@@ -142,10 +143,10 @@ sh '<plugin>/scripts/verdict.sh' post KIND=計画 REPO='<owner>/<repo>' ISSUE=<i
 
 | 出た文 | すること |
 | --- | --- |
-| 「前の判断票へ書き足しました」「新しく1件貼りました」「遷移表を写して新しく1件貼りました」「手元の置き場へ書きました」 | 次へ進みます |
+| 「前の判断票へ書き足しました」「新しく1件貼りました」「遷移表を写して新しく1件貼りました」（`TO=手元` では末尾に「（手元の置き場。ファイル N）」が付きます） | 次へ進みます |
 | 「NO= に今回の周の番号を書いてから」 | `NO=` を直して、もう一度叩きます |
-| 「引数を直して、もう一度叩いてください」 | 括弧の中の理由のとおりに引数を直して、もう一度叩きます。判断票は書いていません |
-| 「貼れませんでした」 | 段0 から1回だけやり直します（通信の失敗のことがあります。書けていれば、段0 が次の周の番号を出すので、そのときは叩き直しません）。同じなら、止まって人間に伝えます |
+| 「引数を直して、もう一度叩いてください」 | 括弧の中の理由のとおりに引数を直して、もう一度叩きます。判断票は書いていません。「手元の置き場に、まだ貼っていない判断票が在ります」なら、先に下の `publish` を叩きます |
+| 「貼れませんでした」 | 括弧の中の理由を見ます。60,000 文字や COUNTS の形なら直して叩き直します。それ以外は段0 から1回だけやり直します（通信の失敗のことがあります。書けていれば、段0 が次の周の番号を出すので、そのときは叩き直しません）。同じなら、止まって人間に伝えます |
 
 ## 貼る先ができたら、置き場の判断票を貼る
 
@@ -159,7 +160,7 @@ sh '<plugin>/scripts/verdict.sh' publish KIND=計画 REPO='<owner>/<repo>' PR=<�
 
 | 出た文 | すること |
 | --- | --- |
-| 「貼りました」「貼るものがありません」 | 次へ進みます |
+| 「貼りました」「貼るものがありません」 | 次へ進みます（貼る先に同じ本文が在るものは、貼らずに貼り終えた印へ移します） |
 | 「貼れませんでした」 | 1回だけやり直します（もう一度叩くと残りだけを貼ります）。同じなら、draft を外さず、止まって人間に伝えます |
 
 以後の周は `PR=<番号>` で探し、書き足します。
@@ -169,7 +170,8 @@ sh '<plugin>/scripts/verdict.sh' publish KIND=計画 REPO='<owner>/<repo>' PR=<�
 レビュー結果を数える検査（`.github/workflows/` の中で `code-review-result` を検索して当たる workflow）を持つリポジトリでは、その検査は pull request の `opened` / `synchronize` / `reopened` / `ready_for_review` でしか走らないことが多く、コメントを貼っても回り直りません。
 
 - 「finishing-pull-request」で draft を外したときは、それが `ready_for_review` を起こすので、回し直しは要りません。
-- 既に draft でない pull request へ貼ったときは、その workflow のいちばん新しい run を回し直します。
+- 既に draft でない pull request へ貼ったときと、draft を外せずに draft のまま人間へ渡すとき（`gh pr ready` が断られる環境）は、その workflow のいちばん新しい run を回し直します。
+- pull request が開いているあいだは、周ごとではなく、収まって判断票を貼り終えたあとに1回だけ回し直します。
 
 ```bash
 gh api 'repos/<owner>/<repo>/actions/runs?branch=<branch>&per_page=20' --jq '.workflow_runs[] | {id, name, path, status, conclusion, created_at}'
@@ -177,4 +179,6 @@ gh api --method POST repos/<owner>/<repo>/actions/runs/<id>/rerun
 ```
 
 - 検索で1件も当たらない（その検査を持っていない）か、その workflow の run が無いときは、回し直す相手がありません。別の workflow を代わりに選びません。
-- 結果は pull request の head の commit の check-runs で見ます（`gh api repos/<owner>/<repo>/commits/<sha>/check-runs --jq '.check_runs[] | {name, status, conclusion}'`）。長くかかるときは、待つあいだ黙らず、待っていることを人間に1行で伝えます。
+- 結果は pull request の head の commit の check-runs で見ます（`gh api 'repos/<owner>/<repo>/commits/<sha>/check-runs?per_page=100' --jq '.check_runs[] | {name, status, conclusion, started_at}'`）。
+- **回し直した直後は、前回の結果（`completed`）が返ることがあります。**`started_at` が回し直したあとの時刻になり、`status` が `completed` になってから結果を読みます。
+- 長くかかるときは、待つあいだ黙らず、待っていることを人間に1行で伝えます。

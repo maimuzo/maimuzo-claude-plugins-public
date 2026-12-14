@@ -48,8 +48,10 @@ gh api 'repos/<owner>/<repo>/pulls?state=all&head=<owner>:<branch>' --jq '.[] | 
 
 ## テストと commit
 
-- このプロジェクトの決まりにあるテストを、手元で全部通してから commit します。決まりが無ければ、リポジトリのテストのコマンド（`package.json` の scripts・`Makefile`・`go test ./...` など）を探して全部流します。
-- 落ちたら直してから commit します。落ちたものだけを流し直してかまいません。
+- このプロジェクトの決まりにあるテストを、手元で全部通してから commit します。決まりが無ければ、リポジトリの文書（README・CONTRIBUTING）、次に CI の定義（`.github/workflows/` など）からテストの段を探して流します。
+- **デプロイ・公開・外部への書き込み・秘密の要る段は走らせません。**名前が test でも、中で外へ書き込む段は除きます。
+- この機械では走らせられない段（要るサービスやポートが無い）と、向け先の branch でも同じ失敗で赤い段は、名前と理由を判断票に書いて除きます。黙って除きません。
+- 落ちたら直してから commit します。落ちたものだけを流し直してかまいません。テストを消す・弱めることで通しません。
 - **周のあいだは push しません。**push は pull request を作るときです（「finishing-pull-request」）。CI の枠を使わないためと、レビュー中の commit が人の目に触れないためです。
 - commit メッセージの形は、このプロジェクトの決まりに従います。
 
@@ -69,4 +71,11 @@ gh api 'repos/<owner>/<repo>/pulls?state=all&head=<owner>:<branch>' --jq '.[] | 
 
 ## AI の印
 
-AI が書いたコメントの先頭に置く印は `<!-- review-loop:agent -->` です。`<plugin>/scripts/verdict.sh` は既定でこの印を使います（環境変数 `REVIEW_LOOP_AGENT_MARK` で変えられます）。
+| 印 | この環境での値 |
+| --- | --- |
+| AI が書いたコメントの先頭に置く印 | `<!-- review-loop:agent -->` |
+| 計画のコメントの2行目に置く印 | `<!-- review-loop:plan -->` |
+| 経緯を読むときに読み飛ばすコメントの先頭の印 | ありません |
+
+- `<plugin>/scripts/verdict.sh` は既定で1つ目の印を使います（環境変数 `REVIEW_LOOP_AGENT_MARK` で変えられます）。
+- `<!-- design-review-skipped -->`（設計レビューを飛ばしてよいという断り）は、人間が貼るものです。AI は貼りません。

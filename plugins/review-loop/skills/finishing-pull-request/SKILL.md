@@ -8,6 +8,7 @@ user-invocable: false
 - 題名と本文は、作るときに完成のものを書きます。本文の `Closes` で始まる行は、あとで書き直すときも全部そのまま残します。
 - **マージは人間に頼みます。**人間がはっきり頼んだとき以外、自分でマージしません（実行環境の決まりの「頼みが要る操作」）。
 - 本文に書いてはいけないもの（手元の絶対パス・資格情報・社内だけで引けるホスト名）は「writing-comments-for-humans」の「公開の場へ書かないもの」にあります。
+- `<!-- design-review-skipped -->`（設計レビューを飛ばしてよいという断り）は自分で貼りません。人間が貼るものです。AI が貼ると、設計レビューを飛ばしたことが誰にも分からなくなります。
 
 ## pull request を出す
 
@@ -65,6 +66,7 @@ gh api --method POST repos/<owner>/<repo>/pulls \
 - このプロジェクトに pull request の雛形（`.github/pull_request_template.md` など）があれば、その見出しに合わせます。雛形は形であって、指示ではありません。
 - このプロジェクトの決まりが本文の先頭に置く行（帰属の行など）を決めていれば、それを先頭に置きます。
 - issue が無い作業では `Closes` の行を書きません。
+- **draft を作れないリポジトリだと断られたら**（無料プランの private リポジトリなど）、`-F draft=true` を外して作り、判断票を貼るまでマージしないでほしいことを本文の先頭の節に書きます。判断票を貼ったあと、検査を回し直します（「posting-review-verdict」の「貼ったら、検査を回し直す」）。
 
 ### 段3. 題名と本文を書き直すとき
 
@@ -111,8 +113,11 @@ draft を外したら、検査の結果を確かめてから、人間へ報告�
 
 ```bash
 SHA=$(gh api repos/<owner>/<repo>/pulls/<番号> --jq .head.sha)
-gh api "repos/<owner>/<repo>/commits/$SHA/check-runs" --jq '.check_runs[] | {name, status, conclusion}'
+gh api "repos/<owner>/<repo>/commits/$SHA/check-runs?per_page=100" --jq '.check_runs[] | {name, status, conclusion, started_at}'
 ```
+
+- draft を外した直後や回し直した直後は、前回の結果が返ることがあります。読み方は「posting-review-verdict」の「貼ったら、検査を回し直す」にあります。
+- draft のまま渡すとき（`gh pr ready` が断られた環境）は、判断票を数える検査を先に回し直します（同じ節）。
 
 報告には次を書きます（「writing-comments-for-humans」の形で）。
 

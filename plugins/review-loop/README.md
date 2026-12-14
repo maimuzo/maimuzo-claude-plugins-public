@@ -83,9 +83,9 @@ claude.ai のアカウントへ足します（[Install a plugin の Cloud sessio
 | 計画 | `<!-- review-loop:agent -->` | `<!-- design-review-result -->` |
 | 実装 | `<!-- code-review-result -->` | `<!-- review-loop:agent -->` |
 
-CI で `code-review-result` / `design-review-result` を数えれば、レビューを通していない pull request をマージできないようにできます。AI の印は環境変数 `REVIEW_LOOP_AGENT_MARK` で変えられます。
+CI で `code-review-result`（実装の判断票の1行目）と `design-review-result`（計画の判断票の2行目。1行目の AI の印の直後）を数えれば、レビューを通していない pull request をマージできないようにできます。AI の印は環境変数 `REVIEW_LOOP_AGENT_MARK` で変えられます。
 
 ## 必要なもの
 
 - `gh`（GitHub CLI。`gh auth login` 済み）
-- `git`・`awk`・`sed`（POSIX の `sh` で動きます）
+- `git`・`awk`・`sed`・`mktemp`・`expr`・`cmp`（`scripts/verdict.sh` は POSIX の `sh` で動きます。jq は `gh` に入っているものを使います）
