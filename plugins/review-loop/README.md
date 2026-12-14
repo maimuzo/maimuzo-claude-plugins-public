@@ -83,7 +83,7 @@ claude.ai のアカウントへ足します（[Install a plugin の Cloud sessio
 | 計画 | `<!-- review-loop:agent -->` | `<!-- design-review-result -->` |
 | 実装 | `<!-- code-review-result -->` | `<!-- review-loop:agent -->` |
 
-CI で `code-review-result`（実装の判断票の1行目）と `design-review-result`（計画の判断票の2行目。1行目の AI の印の直後）を数えれば、レビューを通していない pull request をマージできないようにできます。AI の印は実行環境のスキル（runtime-chat など）の「AI の印」の表が決めます。スキルの手順は、その値を環境変数 `REVIEW_LOOP_AGENT_MARK` に入れて `verdict.sh` を叩くので、印を変えるときは表だけを直します。
+CI で `code-review-result`（実装の判断票の1行目）と `design-review-result`（計画の判断票の2行目。1行目の AI の印の直後）を数えれば、レビューを通していない pull request をマージできないようにできます。AI の印は実行環境のスキル（runtime-chat など）の「AI の印」の表が決め、リポジトリの CLAUDE.md などの決まりが印を決めていれば、そちらが勝ちます。スキルの手順は、その値を環境変数 `REVIEW_LOOP_AGENT_MARK` に入れて `verdict.sh` を叩きます。
 
 ## 必要なもの
 

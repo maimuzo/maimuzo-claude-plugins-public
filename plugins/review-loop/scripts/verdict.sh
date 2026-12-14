@@ -70,6 +70,7 @@ for v in "$ISSUE" "$PR" "$ID" "$NO"; do
   case "$v" in '' ) ;; *[!0-9]*) argerr "ISSUE= / PR= / ID= / NO= は数字だけを書きます" ;; esac
 done
 case "$OWN" in '' | no) ;; *) argerr "OWN= は no か空です" ;; esac
+case "$AGENT_MARK" in *'"'* | *'\\'*) argerr "REVIEW_LOOP_AGENT_MARK に \" と \\ は使えません" ;; esac
 case "$AGENT_MARK" in '<!--'*'-->') ;; *) argerr "REVIEW_LOOP_AGENT_MARK は <!-- … --> の形の1つの印です（置き換え語が残っていないか確かめます）" ;; esac
 case "$AGENT_MARK" in *'<!--'*'<!--'* | *'
 '*) argerr "REVIEW_LOOP_AGENT_MARK は <!-- … --> の形の1つの印です" ;; esac
@@ -97,7 +98,8 @@ JQ_RE="^[ \\t\\r\\n]*$(esc "$M1" | sed 's/\\/\\\\/g')[ \\t\\r\\n]*$(esc "$M2" | 
 GITDIR=$(git rev-parse --absolute-git-dir 2>/dev/null)
 # 置き場は checkout（worktree）ごとに1つ。branch ごとには分けない。
 # 計画のレビューを base の branch で回してから作業の branch を切っても、判断票を見失わないため。
-# 代わりに、最初の1件を書いたときの branch を .branch に控え、違う branch で叩かれたら find がそう言う。
+# 代わりに、最初の1件を書いたときの branch と時刻を .branch に控え、置き場の続きを案内するたびに、
+# それと最初の受け入れ目標を添える（別の作業の残りを、続きとして数えたり貼ったりしないため）。
 # worktree どうしで1つにしないのは、並べて進める別々の作業が同じ番号を取り合うためである。
 # その代わり、自分の置き場が空のときは、ほかの worktree の置き場の残りを探して知らせる（others）。
 BRANCH=$(git branch --show-current 2>/dev/null)
@@ -122,10 +124,13 @@ others() {
   [ -z "$_hit" ] || printf '（この checkout の置き場は空ですが、ほかの checkout の置き場に貼っていない判断票が在ります:%s。この作業のものなら、その checkout へ移って同じコマンドを叩きます。別の作業のものなら使いません）' "$_hit"
 }
 # 置き場の残りを書き始めた branch が今の branch と違えば、それを知らせる1文を返す。
-other_branch() {
-  [ -r "$DIR/.branch" ] || return 0
-  b=$(cat "$DIR/.branch")
-  [ "$b" = "$BRANCH" ] || printf '（置き場の判断票は branch %s で書き始めたものです。この作業の続きでなければ、使わずに止まって人間に伝えます）' "$b"
+origin_note() {
+  _f=$(files | head -n 1)
+  [ -n "$_f" ] || return 0
+  _b=$(sed -n 1p "$DIR/.branch" 2>/dev/null)
+  _t=$(sed -n 2p "$DIR/.branch" 2>/dev/null)
+  _g=$(awk '/受け入れ目標:/ { f = 1; next } f && /^ *1\. / { sub(/^ *1\. */, ""); print; exit }' "$DIR/$_f")
+  printf '（置き場の判断票は %s に branch %s で書き始めたもので、最初の受け入れ目標は「%s」です。いまの作業のものでなければ、使わずに止まって人間に伝えます）' "${_t:-不明}" "${_b:-不明}" "${_g:-読めません}"
 }
 
 # 遷移表の最後の行の周の番号（<details> より前だけを見る）。無ければ 0。
@@ -142,7 +147,7 @@ VIEWER=
 viewer() {
   [ -n "$VIEWER" ] && return 0
   VIEWER=$(gh api user --jq .login 2>/dev/null) || VIEWER=
-  case "$VIEWER" in '' | *[!A-Za-z0-9-]*) VIEWER=; return 1 ;; esac
+  case "$VIEWER" in '' | *[!A-Za-z0-9[\]-]*) VIEWER=; return 1 ;; esac
 }
 
 # 貼る先の、印で始まる最新の判断票を1行で返す: "<ID> <own|other>"。無ければ空。失敗は非0。
@@ -174,7 +179,7 @@ find)
     else
       ID=$(expr "${F%.md}" + 0)
       L=$(last_round "$DIR/$F")
-      OB=$(other_branch)
+      OB=$(origin_note)
       if [ "$L" -gt 0 ]; then
         echo "前の判断票があります。今回は $((L + 1)) 周目です。post は ID=$ID NO=$((L + 1)) で叩きます$OB"
       else
@@ -184,7 +189,7 @@ find)
     exit 0
   fi
   if [ -n "$DIR" ] && [ -n "$(files)" ]; then
-    echo "手元の置き場に、まだ貼っていない判断票があります。先に publish を叩いてから、find をやり直してください$(other_branch)"; exit 0
+    echo "手元の置き場に、まだ貼っていない判断票があります。先に publish を叩いてから、find をやり直してください$(origin_note)"; exit 0
   fi
   if ! GOT=$(latest_remote); then
     echo "判断票を探せませんでした（gh api が失敗したか、自分の login を読めません）。1周目として貼らないでください"; exit 1
@@ -227,7 +232,7 @@ publish)
   n=0
   for f in $LIST; do
     if ! head -n 3 "$DIR/$f" | tr '\n' ' ' | grep -Eq "$HEAD_RE"; then
-      echo "貼れませんでした（ファイル $f の先頭が2行の印ではありません。手で直さず、数え直してください）"; exit 1
+      echo "貼れませんでした（ファイル $f の先頭が2行の印ではありません。貼らずに止めました。叩いたときの AI の印が、書いたときの印と違わないかを見比べます）"; exit 1
     fi
     norm "$DIR/$f" > "$EX/local.n"
     dup=
@@ -315,7 +320,7 @@ next_file() {
 }
 # 置き場のファイルを、同じディレクトリの一時ファイルから差し替える（途中で落ちても元が残る）。
 put_file() {
-  [ -n "$(files)" ] || printf '%s\n' "$BRANCH" > "$DIR/.branch" || return 1
+  [ -n "$(files)" ] || printf '%s\n%s\n' "$BRANCH" "$(date '+%Y-%m-%d %H:%M %z')" > "$DIR/.branch" || return 1
   t=$(mktemp "$DIR/.put.XXXXXX" 2>/dev/null) && cat "$NEW" > "$t" && mv "$t" "$DIR/$1"
 }
 WHERE=
@@ -337,13 +342,19 @@ if [ -n "$ID" ]; then
     else
       get_body "$ID" "$OLD" || { echo "貼れませんでした（前の判断票 $ID を読めません。find からやり直します）"; exit 1; }
       # 別のアカウントの判断票は、OWN=no を落としていても書き換えない。
-      _by=$(gh api "repos/$REPO/issues/comments/$ID" --jq .user.login 2>/dev/null) && viewer \
+      _by=$(gh api "repos/$REPO/issues/comments/$ID" --jq '.user.login + " " + .issue_url' 2>/dev/null) && viewer \
         || { echo "貼れませんでした（前の判断票 $ID を誰が書いたかを読めません。find からやり直します）"; exit 1; }
-      [ "$_by" = "$VIEWER" ] || OWN=no
+      case "$_by" in *"/issues/$TARGET") ;; *) argerr "ID=$ID は、貼る先（#$TARGET）のコメントではありません。find から叩き直します" ;; esac
+      [ "${_by%% *}" = "$VIEWER" ] || OWN=no
     fi
     # ID= が別の KIND の判断票や、判断票でないコメントを指していたら、新しく作らずに止まる。
     head -n 3 "$OLD" | tr '\n' ' ' | grep -Eq "$HEAD_RE" \
       || argerr "ID=$ID は $KIND の判断票ではありません（先頭が2行の印ではありません）。find から叩き直します"
+    # 同じ周を2回叩くと遷移表が黙って先へ進むので、NO= が前の判断票の続きの番号かを確かめる。
+    _l=$(last_round "$OLD")
+    if [ -n "$NO" ] && [ "$_l" -gt 0 ] && [ "$NO" -ne $((_l + 1)) ]; then
+      argerr "NO=$NO は前の判断票の続き（$((_l + 1))周目）と合いません。同じ周を2回叩いていないかを確かめ、段0 からやり直します"
+    fi
     if [ -n "$TO" ] && build 1 0 && ok && put_file "$(fname "$ID")"; then
       DONE=1; echo "前の判断票へ書き足しました（$N 文字。手元の置き場。ファイル $(fname "$ID" | sed 's/\.md$//')）"
     elif [ -z "$TO" ] && [ "$OWN" != no ] && build 1 0 && ok \
