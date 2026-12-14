@@ -1,0 +1,8 @@
+{
+  "name": "review-loop",
+  "version": "0.1.0",
+  "description": "計画 → 設計レビューのループ → 実装 → 実装レビューのループ → 判断票を pull request へ貼る → 人間へ報告してマージを頼む、までを、どの環境の Claude Code でも同じ手順で回す",
+  "author": { "name": "maimuzo" },
+  "license": "MIT",
+  "keywords": ["review", "code-review", "design-review", "pull-request", "workflow"]
+}
